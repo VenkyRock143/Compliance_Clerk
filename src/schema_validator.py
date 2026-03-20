@@ -1,44 +1,79 @@
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Optional, List
 import json
+import re
 
 
 class EChallanData(BaseModel):
-    challan_number: Optional[str] = Field(None, description="Unique challan/receipt number")
-    vehicle_number: Optional[str] = Field(None, description="Vehicle registration number")
-    violation_date: Optional[str] = Field(None, description="Date of the violation, ISO format preferred")
-    amount: Optional[str] = Field(None, description="Fine amount including currency")
-    offence_description: Optional[str] = Field(None, description="Description of the traffic violation")
-    payment_status: Optional[str] = Field(None, description="Paid / Unpaid / Pending")
+    sno: Optional[str] = Field(None)
+    challan_number: Optional[str] = Field(None)
+    vehicle_number: Optional[str] = Field(None)
+    owner_name: Optional[str] = Field(None)
+    violation_date: Optional[str] = Field(None)
+    violation_time: Optional[str] = Field(None)
+    place_of_violation: Optional[str] = Field(None)
+    traffic_ps: Optional[str] = Field(None)
+    offence_description: Optional[str] = Field(None)
+    violation_fine_amt: Optional[str] = Field(None)
+    fine_amount: Optional[str] = Field(None)
+    user_charges: Optional[str] = Field(None)
+    total_fine: Optional[str] = Field(None)
+    total_amount: Optional[str] = Field(None)
+    payment_status: Optional[str] = Field(None)
+
+
+class EChallanList(BaseModel):
+    vehicle_number: Optional[str] = Field(None)
+    owner_name: Optional[str] = Field(None)
+    records: List[EChallanData]
 
 
 class NAPermissionData(BaseModel):
-    survey_number: Optional[str] = Field(None, description="Land survey number")
-    land_area: Optional[str] = Field(None, description="Total land area with units")
-    owner_name: Optional[str] = Field(None, description="Name of the land owner")
-    order_date: Optional[str] = Field(None, description="Date of the NA permission order")
-    authority_details: Optional[str] = Field(None, description="Name and designation of issuing authority")
+    survey_number: Optional[str] = Field(None)
+    land_area: Optional[str] = Field(None)
+    owner_name: Optional[str] = Field(None)
+    order_date: Optional[str] = Field(None)
+    authority_details: Optional[str] = Field(None)
+    order_reference: Optional[str] = Field(None)
+    purpose: Optional[str] = Field(None)
 
 
-def parse_llm_response(raw_response: str, doc_type: str) -> dict:
-    """
-    Parse and validate LLM JSON output.
-    Raises ValueError if JSON is invalid or doesn't match schema.
-    """
-    # Strip markdown code fences the LLM might wrap the JSON in
+class NAPermissionList(BaseModel):
+    records: List[NAPermissionData]
+
+
+def parse_llm_response(raw_response: str, doc_type: str) -> list[dict]:
     cleaned = raw_response.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.split("\n")
-        # Remove first line (```json) and last line (```)
-        cleaned = "\n".join(lines[1:-1])
 
-    data = json.loads(cleaned)  # Raises json.JSONDecodeError if malformed
+    # Strip markdown fences
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-z]*\n?", "", cleaned)
+        cleaned = re.sub(r"\n?```$", "", cleaned)
+
+    # Extract the JSON object in case there is surrounding text
+    json_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if json_match:
+        cleaned = json_match.group()
+
+    data = json.loads(cleaned)
 
     if doc_type == "echallan":
-        validated = EChallanData(**data)
+        validated = EChallanList(**data)
+        result = []
+        for r in validated.records:
+            record = r.model_dump()
+            # Inject top-level vehicle_number and owner_name into every
+            # record that is missing them
+            if not record.get("vehicle_number"):
+                record["vehicle_number"] = validated.vehicle_number
+            if not record.get("owner_name"):
+                record["owner_name"] = validated.owner_name
+            result.append(record)
+        return result
+
     elif doc_type == "na_permission":
-        validated = NAPermissionData(**data)
+        validated = NAPermissionList(**data)
+        return [r.model_dump() for r in validated.records]
+
     else:
         raise ValueError(f"Unknown doc_type: {doc_type}")
-
-    return validated.model_dump()

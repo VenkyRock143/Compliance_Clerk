@@ -3,7 +3,7 @@ from pathlib import Path
 from src.pdf_parser import extract_text_from_pdf
 from src.llm_extractor import extract_data
 from src.audit_logger import init_db
-from src.excel_reporter import init_report, append_record
+from src.excel_reporter import init_report, append_record, write_grand_total
 
 
 @click.group()
@@ -27,13 +27,15 @@ def process(pdf_path: str, doc_type: str):
     text = extract_text_from_pdf(pdf_path)
     click.echo(f"      Got {len(text)} characters")
 
-    click.echo(f"[2/3] Sending to Claude for extraction...")
-    data = extract_data(text, doc_type, file_name)
-    click.echo(f"      Extracted: {data}")
+    click.echo(f"[2/3] Sending to LLM for extraction...")
+    records = extract_data(text, doc_type, file_name)
+    click.echo(f"      Found {len(records)} record(s)")
 
     click.echo(f"[3/3] Writing to Excel report...")
-    append_record(file_name, doc_type, data)
-    click.echo(f"      Done! Report saved to data/output/compliance_report.xlsx")
+    for record in records:
+        append_record(file_name, doc_type, record)
+    write_grand_total(doc_type)
+    click.echo(f"      Done! {len(records)} rows written to data/output/compliance_report.xlsx")
 
 
 @cli.command()
@@ -48,17 +50,22 @@ def batch(folder: str, doc_type: str):
     pdfs = list(Path(folder).glob("*.pdf"))
     click.echo(f"Found {len(pdfs)} PDF(s) in {folder}")
 
+    total_records = 0
     for pdf_path in pdfs:
         click.echo(f"\nProcessing: {pdf_path.name}")
         try:
             text = extract_text_from_pdf(str(pdf_path))
-            data = extract_data(text, doc_type, pdf_path.name)
-            append_record(pdf_path.name, doc_type, data)
-            click.echo(f"  ✓ Success")
+            records = extract_data(text, doc_type, pdf_path.name)
+            for record in records:
+                append_record(pdf_path.name, doc_type, record)
+            total_records += len(records)
+            click.echo(f"  ✓ {len(records)} record(s) written")
         except Exception as e:
             click.echo(f"  ✗ Failed: {e}", err=True)
 
-    click.echo(f"\nBatch complete. Report: data/output/compliance_report.xlsx")
+    write_grand_total(doc_type)
+    click.echo(f"\nBatch complete. {total_records} total records written.")
+    click.echo(f"Report: data/output/compliance_report.xlsx")
 
 
 if __name__ == "__main__":
